@@ -64,9 +64,14 @@ jobs:
           fi
 
       - name: Purge jsDelivr cache（让 CDN 立即跟上新配置，失败不拦更新）
-        if: steps.commit.outputs.changed == 'true'
+        # 三份成品都清：总和版/分类版由 merge.py 在管线内自提交，
+        # 不经过上面的 commit 步骤，只在 changed 时清会漏掉它们；
+        # 每轮都清一次代价极低，清失败也不拦更新。
         run: |
-          curl -s "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/peter_tvbox_pro.json" || true
+          for f in peter_tvbox_pro.json tvbox-all.json tvbox-categories.json; do
+            curl -s "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/$f" || true
+            echo
+          done
 
       - name: 心跳保活（防 GitHub 60 天无活动停用定时任务）
         if: steps.merge.outputs.fused != 'true'
