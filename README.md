@@ -16,23 +16,33 @@
 https://raw.githubusercontent.com/YiMing918/ym-tvbox/main/peter_tvbox_pro.json
 ```
 
-国内网络拉这个地址很慢或打不开时，用加速地址（内容完全一致）：
+国内网络拉这个地址很慢或打不开时，用加速地址（内容完全一致，二选一）：
 
 ```
 https://gh-proxy.com/https://raw.githubusercontent.com/YiMing918/ym-tvbox/main/peter_tvbox_pro.json
 ```
 
-**分类版（27 条原站订阅一条条排好，想自己挑源的订这个）**
+```
+https://gcore.jsdelivr.net/gh/YiMing918/ym-tvbox@main/peter_tvbox_pro.json
+```
+
+第二条是 jsDelivr 镜像（电视直连友好、无需代理）；镜像有缓存，刚更新完可能晚几分钟才刷新，管线每轮已自动清缓存。
+
+**分类版（110 条原站订阅一条条排好，想自己挑源的订这个）**
 
 ```
 https://raw.githubusercontent.com/YiMing918/ym-tvbox/main/tvbox-categories.json
 ```
+
+镜像（内容一致）：`https://gcore.jsdelivr.net/gh/YiMing918/ym-tvbox@main/tvbox-categories.json`
 
 **总和版（与主配置同一批验活料，一个地址全搞定）**
 
 ```
 https://raw.githubusercontent.com/YiMing918/ym-tvbox/main/tvbox-all.json
 ```
+
+镜像（内容一致）：`https://gcore.jsdelivr.net/gh/YiMing918/ym-tvbox@main/tvbox-all.json`
 
 三份的区别、各自适合谁，见下方「先选下载文件」和文末「2026-12-02 审计与新增文件」两节；第一次填的照「使用方式一」一步步来。
 
