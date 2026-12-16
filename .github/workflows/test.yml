@@ -4,6 +4,7 @@ name: Pure-function tests
 # paths 过滤：每天机器人只改 peter_tvbox_pro.json 的提交不会触发，
 # 只有 merge.py / tests / 本文件变动时才跑，不浪费 Actions 额度。
 on:
+  workflow_dispatch:
   push:
     paths:
       - 'merge.py'
