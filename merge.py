@@ -1061,7 +1061,7 @@ def honest_name(name):
 
 
 def build_evidence(run_date, sites, prev_sites, report, verdicts,
-                   parses_n, lives_n, renamed):
+                   parses_n, lives_n, renamed, categories=None):
     """实测证据（借 hebijunge probe/ 口径）：本轮站数带进出名单、
     CMS 探活判定分布、每来源计数、画质宣称降标名单。纯函数。"""
     cur = {s.get("key"): s.get("name") for s in sites}
@@ -1081,6 +1081,9 @@ def build_evidence(run_date, sites, prev_sites, report, verdicts,
         "in_out": {"in": in_names, "out": out_names},
         "quality_claims_renamed": [
             {"from": a, "to": b} for a, b in renamed],
+        "categories_probe": categories,
+        "zero_contrib_sources": sorted(
+            k for k, v in report.items() if not v),
         "quality_note": "本管线只探存活不测画质；站名 4K/2160 宣称"
                         "未经实测，一律降标网盘（测不到真 2160p 不标 4K）",
     }
@@ -1093,6 +1096,18 @@ def build_evidence(run_date, sites, prev_sites, report, verdicts,
           "出局 %d：%s" % (len(out_names), out_names or "无"), "",
           "画质宣称降标 %d 个（4K/2160 未实测→网盘）：%s" % (
               len(renamed), [a for a, _ in renamed] or "无"), "",
+          "分类版探活：%s。" % (
+              ("探 %d 条，活 %d，不确定 %d，确认死 %d，移除 %s" % (
+                  categories["probed"], categories["alive"],
+                  categories["uncertain"],
+                  categories["dead_confirmed"],
+                  categories["removed"] or "无"))
+              if categories else "本轮未探（跳过或失败，见日志）"),
+          "",
+          "零贡献来源：%s（抓取失败/被去重或站数上限挤出，"
+          "见本轮日志逐源计数）。" % (
+              ev["zero_contrib_sources"] or "无"),
+          "",
           ev["quality_note"] + "。", ""]
     return "\n".join(md), ev
 
@@ -1378,6 +1393,10 @@ def govern_deps(out_sites, report):
 
 CATEGORIES = "tvbox-categories.json"
 CATEGORIES_HEALTH = "categories-health.json"
+# 本轮分类版探活摘要（run_categories_check 写入，build_evidence
+# 随 probe/ 证据落仓；health 文件只在失败计数变化时才写，
+# 光看它分不清「探过全活」和「没探」）
+_CATEGORIES_SUMMARY = None
 CATEGORIES_FAIL_LIMIT = 2
 _CAT_CONFIG_SNIFF = re.compile(r"[\"'](?:sites|urls)[\"']\s*:\s*\[")
 
@@ -1592,6 +1611,16 @@ def run_categories_check():
           f"{sum(1 for v in verdicts.values() if v == 'dead')} "
           f"/ {len(urls)} probed")
     removed_names = []
+    global _CATEGORIES_SUMMARY
+    _CATEGORIES_SUMMARY = {
+        "probed": len(urls),
+        "alive": sum(1 for v in verdicts.values() if v == "alive"),
+        "uncertain": sum(1 for v in verdicts.values()
+                         if v == "uncertain"),
+        "dead_confirmed": sum(1 for v in verdicts.values()
+                              if v == "dead"),
+        "removed": [],
+    }
     if removed:
         removed_set = set(removed)
         kept_entries = []
@@ -1607,6 +1636,8 @@ def run_categories_check():
         with open(CATEGORIES, "w", encoding="utf-8") as f:
             json.dump(cats, f, ensure_ascii=False, indent=2)
             f.write("\n")
+    if _CATEGORIES_SUMMARY is not None:
+        _CATEGORIES_SUMMARY["removed"] = removed_names
     changed = bool(removed) or new_fails != state
     if changed:
         health = {"version": 1,
@@ -2124,7 +2155,8 @@ def main():
         run_date = time.strftime("%Y-%m-%d", time.gmtime())
         ev_md, ev = build_evidence(run_date, sites, prev_sites, report,
                                    verdicts, len(parses), len(lives),
-                                   RENAMED_QUALITY_CLAIMS)
+                                   RENAMED_QUALITY_CLAIMS,
+                                   categories=_CATEGORIES_SUMMARY)
         os.makedirs("probe", exist_ok=True)
         with open("probe/evidence-latest.md", "w", encoding="utf-8") as f:
             f.write(ev_md)
