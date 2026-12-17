@@ -1067,3 +1067,110 @@ class TestHonestNameAndEvidence:
         assert ev["cms_probe"]["verdicts"] == {
             "alive": 1, "dead": 1, "uncertain": 1}
         assert "玩偶4K" in md and ev["counts"]["sites"] == 2
+
+
+# ---------------------------------------------------------------------------
+# SSRF address guard (2026-12-17 audit): type 0/1 CMS apis skipped
+# site_addr_drop_reason, and probes followed redirects unchecked.
+# Blocked URLs are refused before connecting, so these tests still
+# touch no network.
+# ---------------------------------------------------------------------------
+
+class TestSsrfAddressGuard:
+    @pytest.mark.parametrize("url", [
+        "http://127.0.0.1/api", "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/x", "http://192.168.1.1/x", "http://[::1]/x",
+        # inet_aton spellings of 127.0.0.1 resolvers still accept
+        "http://127.1/x", "http://0x7f000001/x", "http://2130706433/x",
+        "http://0177.0.0.1/x",
+        # trailing-dot hostnames resolve the same
+        "http://localhost./x", "http://127.0.0.1./x",
+        # CGNAT shared space, IPv4-mapped loopback
+        "http://100.64.0.1/x", "http://[::ffff:127.0.0.1]/x",
+    ])
+    def test_nonpublic_spellings_blocked(self, url):
+        assert merge.lives_drop_reason(url) == "loopback_private"
+
+    @pytest.mark.parametrize("url", [
+        "https://8.8.8.8/x", "http://103.217.190.91/x",
+        "https://api.a.com/vod",
+    ])
+    def test_public_kept(self, url):
+        assert merge.lives_drop_reason(url) is None
+
+    @pytest.mark.parametrize("t", [0, 1, 3])
+    def test_site_addr_check_covers_every_type(self, t):
+        s = {"type": t, "api": "http://127.0.0.1:8080/vod"}
+        assert merge.site_addr_drop_reason(s, "") == \
+            ("api", "loopback_private")
+
+    def test_cms_private_api_is_dead_not_uncertain(self):
+        # Used to be probed, verdict "uncertain", site shipped.
+        verdict, _ = merge._cms_attempt("http://127.0.0.1:9/api")
+        assert verdict == "dead"
+        verdict, _ = merge._cms_attempt(
+            "http://169.254.169.254/latest/meta-data/")
+        assert verdict == "dead"
+
+    def test_cat_private_url_is_dead(self):
+        verdict, _ = merge._cat_attempt("http://10.0.0.1/x.json")
+        assert verdict == "dead"
+
+    def test_dep_private_initial_is_uncertain_not_probed(self):
+        # App-local ext service (127.0.0.1:9978) ships legitimately:
+        # never probed from the runner, never a reason to drop.
+        verdict, detail = merge._dep_attempt(
+            "http://127.0.0.1:9978/file/fatcat/kk.txt")
+        assert verdict == "uncertain"
+        assert "not probed" in detail
+
+    def test_urlopen_refuses_blocked_initial_url(self):
+        import urllib.request
+        for url in ("http://127.0.0.1/x", "ftp://8.8.8.8/x",
+                    "file:///etc/passwd"):
+            with pytest.raises(merge._BlockedURL):
+                merge.urlopen(urllib.request.Request(url), timeout=1)
+
+    def test_redirect_to_private_blocked_public_allowed(self):
+        import urllib.request
+        handler = merge._SafeRedirectHandler()
+        req = urllib.request.Request("https://a.com/x",
+                                     headers={"User-Agent": "t"})
+        for target in ("http://127.0.0.1/admin",
+                       "http://169.254.169.254/latest/meta-data/",
+                       "//10.0.0.1/x", "ftp://b.com/y"):
+            with pytest.raises(merge._BlockedURL) as ei:
+                handler.redirect_request(req, None, 302, "Found",
+                                         {}, target)
+            assert ei.value.redirect is True
+        ok = handler.redirect_request(req, None, 302, "Found", {},
+                                      "https://b.com/y")
+        assert ok.full_url == "https://b.com/y"
+        rel = handler.redirect_request(req, None, 302, "Found", {},
+                                       "/relative")
+        assert rel.full_url == "https://a.com/relative"
+
+    @pytest.mark.parametrize("attempt,url", [
+        ("_cms_attempt", "https://a.com/api"),
+        ("_dep_attempt", "https://a.com/x.js"),
+        ("_cat_attempt", "https://a.com/x.json"),
+    ])
+    def test_blocked_redirect_is_dead_candidate(self, monkeypatch,
+                                                attempt, url):
+        def raiser(req, timeout=None):
+            raise merge._BlockedURL("redirect to blocked",
+                                    redirect=True)
+        monkeypatch.setattr(merge, "urlopen", raiser)
+        verdict, _ = getattr(merge, attempt)(url)
+        assert verdict == "dead"
+
+    def test_fetch_blocked_not_retried(self, monkeypatch):
+        calls = []
+
+        def raiser(req, timeout=None):
+            calls.append(1)
+            raise merge._BlockedURL("blocked address")
+        monkeypatch.setattr(merge, "urlopen", raiser)
+        with pytest.raises(merge._BlockedURL):
+            merge.fetch("https://a.com/x.json")
+        assert len(calls) == 1
