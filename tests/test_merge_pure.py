@@ -1174,3 +1174,52 @@ class TestSsrfAddressGuard:
         with pytest.raises(merge._BlockedURL):
             merge.fetch("https://a.com/x.json")
         assert len(calls) == 1
+
+
+class TestSsrfSameClassRecheck:
+    """2026-12-17 full-repo recheck: ext URLs, global spider,
+    lives epg/logo, lives/parses redirect verdicts."""
+
+    def test_ext_private_dropped_app_local_exempt(self):
+        base = {"type": 3, "api": "csp_X"}
+        assert merge.site_addr_drop_reason(
+            {**base, "ext": "http://169.254.169.254/rule.json"},
+            "") == ("ext", "loopback_private")
+        assert merge.site_addr_drop_reason(
+            {**base, "ext": {"site": ["https://a.com/x",
+                                      "http://10.0.0.1/y"]}},
+            "") == ("ext", "loopback_private")
+        # app-local file service ships legitimately
+        assert merge.site_addr_drop_reason(
+            {**base, "ext": "http://127.0.0.1:9978/file/fatcat/kk.txt"},
+            "") == (None, None)
+        assert merge.site_addr_drop_reason(
+            {**base, "ext": "plain-token"}, "") == (None, None)
+
+    def test_global_spider_private_blocked(self):
+        assert merge.spider_addr_blocked(
+            "http://127.0.0.1/spider.jar;md5;abc") is True
+        assert merge.spider_addr_blocked(
+            "https://169.254.169.254/spider.jar") is True
+        assert merge.spider_addr_blocked(
+            "https://a.com/spider.jar;md5;abc") is False
+
+    def test_lives_private_epg_stripped_playlist_kept(self):
+        kept, stats = merge.govern_lives(
+            [{"name": "x", "url": "https://a.com/x.m3u",
+              "epg": "http://192.168.1.1/epg.xml",
+              "logo": "https://a.com/logo.png"}],
+            probe_enabled=False)
+        assert len(kept) == 1
+        assert "epg" not in kept[0]
+        assert kept[0]["logo"] == "https://a.com/logo.png"
+        assert stats["stripped_epg_logo"] == 1
+
+    def test_live_and_parse_blocked_redirect_dead(self, monkeypatch):
+        def raiser(req, timeout=None):
+            raise merge._BlockedURL("redirect to blocked",
+                                    redirect=True)
+        monkeypatch.setattr(merge, "urlopen", raiser)
+        assert merge._parse_attempt("https://a.com/parse")[0] == "dead"
+        assert merge._live_attempt(
+            "https://a.com/x.m3u", "", 4)[0] == "dead"

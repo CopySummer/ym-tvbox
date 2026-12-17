@@ -758,7 +758,8 @@ def govern_lives(candidates, probe_enabled=True):
     stats = {"input": len(candidates), "dropped_invalid_url": 0,
              "dropped_loopback_private": 0, "dropped_placeholder": 0,
              "dropped_probe_dead": 0, "probe_alive": 0,
-             "probe_uncertain_kept": 0, "probe_skipped": 0, "output": 0}
+             "probe_uncertain_kept": 0, "probe_skipped": 0, "output": 0,
+             "stripped_epg_logo": 0}
     kept = []
     for entry in candidates:
         reason = lives_drop_reason(
@@ -769,6 +770,21 @@ def govern_lives(candidates, probe_enabled=True):
             print(f"[lives-drop:{reason}] {name}: "
                   f"{_log_url(entry.get('url', '')) if isinstance(entry, dict) else entry!r}")
             continue
+        # epg/logo are fetched by the app as well: strip a
+        # loopback/private/placeholder auxiliary URL, keep the
+        # (public) playlist itself.
+        if isinstance(entry, dict):
+            bad_aux = [f for f in ("epg", "logo")
+                       if isinstance(entry.get(f), str)
+                       and lives_drop_reason(entry[f]) in (
+                           "loopback_private", "placeholder")]
+            if bad_aux:
+                entry = dict(entry)
+                for f in bad_aux:
+                    print(f"[lives-strip:{f}] {entry.get('name', '?')}: "
+                          f"{_log_url(entry[f])}")
+                    del entry[f]
+                    stats["stripped_epg_logo"] += 1
         kept.append(entry)
     if not probe_enabled:
         stats["probe_skipped"] = len(kept)
@@ -1290,6 +1306,62 @@ def site_sig(s, spider):
             str(s.get("key", "") or ""))
 
 
+def _is_app_local_url(url):
+    """The TVBox app's own local file service (127.0.0.1:9978):
+    shipped sites legitimately carry ext files there (fatcat
+    token/rule files the app serves to itself). Exempt from the
+    ext address check — but still never probed from the runner
+    (urlopen refuses it; _dep_attempt reports "uncertain")."""
+    try:
+        p = urlsplit(str(url).strip())
+        host = (p.hostname or "").lower().rstrip(".")
+        ip = _literal_ip(host)
+        return p.port == 9978 and (
+            host == "localhost" or host.endswith(".localhost")
+            or (ip is not None and ip.is_loopback))
+    except Exception:
+        return False
+
+
+def _ext_blocked_url(ext):
+    """First http(s) URL inside an ext value (string, or nested
+    dict/list parameters) that points at a loopback/private/
+    placeholder host, else None. The app fetches these from the
+    user's device, so they get the same governance as api/jar —
+    except the app-local 9978 service above."""
+    if isinstance(ext, str):
+        v = ext.strip()
+        if v.lower().startswith(("http://", "https://")) \
+                and not _is_app_local_url(v) \
+                and lives_drop_reason(v.split(";")[0].strip()) in (
+                    "loopback_private", "placeholder"):
+            return v
+        return None
+    if isinstance(ext, dict):
+        for v in ext.values():
+            hit = _ext_blocked_url(v)
+            if hit:
+                return hit
+    elif isinstance(ext, list):
+        for v in ext:
+            hit = _ext_blocked_url(v)
+            if hit:
+                return hit
+    return None
+
+
+def spider_addr_blocked(cand):
+    """Global-spider candidates get the same address check as site
+    jars: a private/placeholder spider must not ship as the
+    product's top-level engine (its _dep_attempt verdict is
+    "uncertain", which used to let it be chosen)."""
+    if not isinstance(cand, str):
+        return True
+    base = cand.split(";md5;")[0].strip()
+    return lives_drop_reason(base) in (
+        "loopback_private", "placeholder")
+
+
 def site_addr_drop_reason(s, spider):
     """Address governance for sites of EVERY type (audit 中3,
     extended to type 0/1 CMS sites 2026-12-17 — they used to skip
@@ -1308,6 +1380,11 @@ def site_addr_drop_reason(s, spider):
             reason = lives_drop_reason(val.split(";")[0].strip())
             if reason in ("loopback_private", "placeholder"):
                 return field, reason
+    # ext URLs (rule files / nested site parameters) are fetched
+    # by the app too; same governance, app-local 9978 exempt.
+    bad_ext = _ext_blocked_url(s.get("ext"))
+    if bad_ext:
+        return "ext", lives_drop_reason(bad_ext.split(";")[0].strip())
     return None, None
 
 
@@ -2041,6 +2118,8 @@ def main():
                 if bad_reason:
                     addr_dropped += 1
                     bad_val = s.get(bad_field) or spider or ""
+                    if bad_field == "ext":
+                        bad_val = _ext_blocked_url(s.get("ext")) or ""
                     print(f"[site-drop:{bad_reason}] {s.get('key', '?')} "
                           f"({s.get('name', '')}): {bad_field} "
                           f"{_log_url(str(bad_val).split(';')[0])}")
@@ -2058,6 +2137,8 @@ def main():
                 if bad_reason:
                     addr_dropped += 1
                     bad_val = s.get(bad_field) or spider or ""
+                    if bad_field == "ext":
+                        bad_val = _ext_blocked_url(s.get("ext")) or ""
                     print(f"[site-drop:{bad_reason}] {s.get('key', '?')} "
                           f"({s.get('name', '')}): {bad_field} "
                           f"{_log_url(str(bad_val).split(';')[0])}")
@@ -2263,6 +2344,11 @@ def main():
             continue
         cand = resolve_rel(cand, _base)
         cbase = cand.split(";md5;")[0].strip()
+        if spider_addr_blocked(cand):
+            print(f"[spider] skipping {_tag}'s spider: "
+                  f"loopback/private/placeholder address "
+                  f"({_log_url(cbase, 70)})")
+            continue
         if cbase.lower().startswith("http://") and ";md5;" not in cand:
             print(f"[spider] skipping {_tag}'s spider: http without "
                   f"md5 pin ({_log_url(cbase, 70)})")
