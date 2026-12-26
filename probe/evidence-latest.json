@@ -1,13 +1,13 @@
 {
- "run_date": "2026-12-25",
+ "run_date": "2026-12-26",
  "counts": {
-  "sites": 219,
-  "parses": 21,
+  "sites": 220,
+  "parses": 19,
   "lives": 8,
   "prev_sites": 219
  },
  "per_source": {
-  "fm": 42,
+  "fm": 43,
   "k4": 0,
   "my": 101,
   "og": 0,
@@ -18,13 +18,15 @@
  "cms_probe": {
   "probed": 39,
   "verdicts": {
-   "alive": 24,
-   "uncertain": 7,
+   "alive": 25,
+   "uncertain": 6,
    "dead": 8
   }
  },
  "in_out": {
-  "in": [],
+  "in": [
+   "📚┃儿童┃启蒙"
+  ],
   "out": []
  },
  "quality_claims_renamed": [
@@ -331,10 +333,14 @@
  ],
  "categories_probe": {
   "probed": 120,
-  "alive": 114,
-  "uncertain": 3,
+  "alive": 109,
+  "uncertain": 8,
   "dead_confirmed": 3,
-  "removed": []
+  "removed": [
+   "影视·单仓｜ray（lhw828 收录）",
+   "影视·单仓｜dxawi（lhw828 收录）",
+   "影视·单仓｜游魂┃牛播一（lhw828 收录）"
+  ]
  },
  "zero_contrib_sources": [
   "k4",
